@@ -1,0 +1,19 @@
+body {
+    margin: 0;
+    padding: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    background-color: #00008b;
+}
+
+canvas {
+    border: 1px solid black;
+}
+
+/* Estilo pixel para todos los textos del juego */
+.pixel-text {
+    font-family: 'Press Start 2P', cursive;
+    image-rendering: pixelated;
+}
