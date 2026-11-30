@@ -1,0 +1,16 @@
+VAULT ROBBER · Primera versión jugable
+
+Extrae todo el ZIP y abre Jugar.html en un navegador de escritorio. Conserva public/audio junto al HTML para los sonidos. Jugar.html es una copia autónoma del código para jugar con doble clic.
+
+Para editar el proyecto, usa index.html y los módulos de src/. Con Node.js 22 y npm instalados, ejecuta npm install y npm run dev. Para publicar: npm run build. Vite genera dist/.
+
+src/levels.js  — Calle, interiores, destinos de puertas, cajas y suministros.
+src/game.js    — Reglas de movimiento, combate, recogida, daño y fuga.
+src/render.js  — Cámara y dibujo de escenarios y figuras.
+src/main.js    — Teclado, menú, audio y bucle de simulación.
+src/style.css  — Pantalla completa, menú e indicadores.
+
+Cada edificio tiene entrada principal y lateral. Recoge una bomba, acércate a una caja, mantén abajo y pulsa X. Aléjate mientras cuenta el temporizador y vuelve para recoger el tesoro. Los suministros reaparecen. Tras vaciar las cinco cajas, vuelve a la camioneta al inicio. La partida dura hasta escapar, morir o cerrar la página.
+Después de editar, npm run portable regenera Jugar.html. npm test comprueba el recorrido y los objetos.
+
+Arte y sonido: el título usa el PNG original. Al pulsar Empezar suena la introducción. La calle y los tres interiores tienen música, y los eventos usan los efectos del prototipo. La carpeta public/audio conserva también las pistas originales de reserva.

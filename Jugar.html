@@ -1,0 +1,307 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vault Robber</title><style>*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#171c2a;color:#f4e8cd;font-family:Consolas,monospace}canvas{display:block;width:100%;height:100%;image-rendering:pixelated}header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;padding:10px clamp(10px,3vw,44px);gap:clamp(10px,3vw,44px);background:#19212bf2}header{top:0;border-bottom:2px solid #806857}header div:first-child{margin-right:auto}small{display:block;color:#dbad76;font-size:10px;letter-spacing:.13em}header b{display:block;font-size:clamp(11px,1.4vw,18px);margin-top:3px}button{cursor:pointer;font:inherit;color:inherit;background:#2b3941;border:1px solid #586368;padding:6px 12px}button:focus-visible{outline:3px solid #ffd28e}footer{bottom:0;justify-content:space-between;font-size:clamp(10px,1.1vw,15px);flex-wrap:wrap;gap:4px}#msg{color:#efc385}section{position:absolute;inset:0;display:grid;align-items:center;background:linear-gradient(90deg,#101824fc 0%,#141d29f2 33%,#10182425 83%);padding:3vh 8vw;overflow:auto}section[hidden]{display:none}article{max-width:410px;padding:16px 0}h1{font-family:Impact,'Arial Black',sans-serif;font-size:clamp(44px,min(9vw,13vh),120px);line-height:.84;letter-spacing:-.045em;margin:16px 0 20px}h1 em{font-style:normal;color:#efab76}p{max-width:340px;font-size:15px;line-height:1.5}.keys{display:grid;grid-template-columns:1fr 1fr;gap:8px;color:#cdc6b5;font-size:12px;margin:18px 0 24px}#start{background:#edb47b;color:#19212b;border:none;font-weight:bold;padding:12px 20px}body:has(section:not([hidden])) header,body:has(section:not([hidden])) footer{visibility:hidden}@media(max-height:450px){article{padding:2px}h1{font-size:42px;margin:9px 0}p,.keys{margin:8px 0}.keys{gap:4px}}
+
+.original-logo{display:block;width:min(330px,74vw,43vh);height:auto;mix-blend-mode:screen}h1:has(.original-logo){margin:0;line-height:0}
+</style></head>
+<body data-portable="true"><canvas aria-label="Juego de plataformas Vault Robber"></canvas>
+<header><div><small>UBICACIÓN</small><b id="loc"></b></div><div><small>BOTÍN</small><b id="money"></b></div><div><small>CAJAS</small><b id="boxes"></b></div><button id="pause" title="Pausa y controles">Ⅱ</button><button id="full" title="Pantalla completa">⛶</button></header>
+<footer><div id="stats"></div><div id="msg"></div></footer>
+<section id="overlay"><article><small id="eyebrow">CALLE DE LA ESTACIÓN</small><h1 id="title"><img class="original-logo" src="./public/art/logo.png" alt="Vault Robber"></h1><p id="desc">Vacía las cajas de los tres edificios y vuelve a la camioneta de la izquierda.</p><div class="keys"><span>← → Caminar</span><span>Espacio · Saltar</span><span>↑ Entrar / subir</span><span>↓ Agacharse / bajar</span><span>X · Patada</span><span>↓ + X · Bomba</span><span>Z · Arma equipada</span><span>P · Pausa</span></div><button id="start">Empezar partida ↗</button></article></section>
+<script type="module">// Coordinates use the player's feet as the vertical origin. Each door is paired by ID.
+const ground = 292;
+const buildings = [
+  {id:'pawn', name:'Casa de empeño', sign:'EMPEÑOS', street:360, width:720, color:'#d4875e', floor:[190,205,360], ladder:250, safes:[[465,205]], goods:[['vendas',132],['dinamita',320]], patrol:[330,520]},
+  {id:'depot', name:'Depósito', sign:'DEPÓSITO', street:780, width:850, color:'#639e98', floor:[235,195,535], ladder:318, safes:[[680,195],[425,292]], goods:[['escudo',145],['resortera',210]], patrol:[480,690]},
+  {id:'bank', name:'Banco', sign:'BANCO', street:1220, width:940, color:'#ac94bd', floor:[270,180,605], ladder:350, safes:[[778,180],[578,292]], goods:[['chaleco',138],['botiquín',212]], patrol:[455,680]}
+];
+function door(id,x,target,peer){return {id,x,target,peer};}
+function pickup(kind,x,y=ground){return {kind,x,y,wait:0};}
+function makeLevels(){
+  const street={id:'street',name:'Calle de la Estación',width:1510,doors:[],platforms:[],ladders:[],safes:[],guards:[],shots:[],items:[pickup('comida',183),pickup('bomba',258)]};
+  const levels={street};
+  for(const b of buildings){
+    const [left,y,width]=b.floor;
+    const entry='front', side='side';
+    street.doors.push(door(b.id+entry,b.street,b.id,entry),door(b.id+side,b.street+146,b.id,side));
+    levels[b.id]={...b,doors:[door(entry,76,'street',b.id+entry),door(side,b.width-55,'street',b.id+side)],
+      platforms:[{x:left,y,w:width}],ladders:[{x:b.ladder,top:y,bottom:ground}],
+      safes:b.safes.map(([x,y])=>({x,y,status:'closed'})),items:[pickup('bomba',105),...b.goods.map(([kind,x])=>pickup(kind,x))],
+      guards:[{x:b.patrol[0],y:ground,min:b.patrol[0],max:b.patrol[1],dir:1,down:0}],shots:[]};
+  }
+  return levels;
+}
+
+const STEP=1/60;
+const rewards=[[10,5000],[250,750],[500,1000],[750,1250],[1000,5000]];
+const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
+function createGame(){
+  const levels=makeLevels();
+  return {levels,scene:'street',phase:'play',score:0,taken:0,total:Object.values(levels).reduce((n,l)=>n+l.safes.length,0),time:0,sounds:[],notice:'',noticeTime:0,
+    p:{x:72,y:ground,vy:0,dir:1,standing:true,climb:false,crouch:false,kick:0,hp:10,max:10,shield:0,vest:false,food:0,bomb:0,weapon:null,ammo:0,immune:0,cool:0,drop:ground}};
+}
+function nearDoor(l,p){return l.doors.find(d=>Math.abs(d.x-p.x)<21 && Math.abs(p.y-ground)<6);}
+function tell(g,msg){g.notice=msg;g.noticeTime=2;}
+function hit(g,n){
+  const p=g.p;if(p.immune>0||g.phase!=='play')return;
+  if(p.vest)n=Math.ceil(n/1.5);
+  const blocked=Math.min(p.shield,n);p.shield-=blocked;p.hp=Math.max(0,p.hp-n+blocked);
+  p.immune=1.25;g.sounds.push('daño');
+  if(!p.hp)g.phase='dead';
+}
+function travel(g,d){
+  const l=g.levels[d.target], exit=l.doors.find(v=>v.id===d.peer);
+  Object.assign(g.p,{x:exit.x,y:ground,vy:0,standing:true,climb:false,crouch:false,drop:ground,kick:0});
+  g.scene=l.id;g.noticeTime=0;
+}
+function move(g,l,k){
+  const p=g.p;
+  const ladder=l.ladders.find(a=>Math.abs(p.x-a.x)<14&&p.y>=a.top-1&&p.y<=a.bottom+1);
+  if(p.climb&&(k.left||k.right||k.jump))p.climb=false;
+  if(ladder&&((k.up&&p.y>ladder.top)||(k.down&&p.y<ladder.bottom))){p.climb=true;p.standing=false;}
+  if(p.climb&&ladder){
+    p.crouch=false;p.x=ladder.x;p.y=clamp(p.y+((+!!k.down)-(+!!k.up))*1.65,ladder.top,ladder.bottom);p.vy=0;p.drop=p.y;
+    if(p.y===ladder.top||p.y===ladder.bottom){p.climb=false;p.standing=true;}
+    return;
+  }
+  p.climb=false;p.crouch=!!k.down&&p.standing;
+  const dx=(+!!k.right)-(+!!k.left);
+  if(dx&&!p.crouch){p.dir=dx;p.x=clamp(p.x+dx*2.25,10,l.width-10);}
+  if(k.jump&&p.standing&&!p.crouch){p.vy=-6.25;g.sounds.push('salto');}
+  const old=p.y;p.vy+=0.30;p.y+=p.vy;p.drop=Math.min(p.drop,p.y);p.standing=false;
+  const surfaces=[...l.platforms,{x:0,y:ground,w:l.width}];
+  for(const s of surfaces){
+    if(p.vy>=0&&old<=s.y&&p.y>=s.y&&p.x+6>s.x&&p.x-6<s.x+s.w){
+      p.y=s.y;p.vy=0;p.standing=true;
+      if(p.y-p.drop>155)hit(g,Math.floor((p.y-p.drop-155)/20));
+      p.drop=p.y;break;
+    }
+  }
+}
+function collect(g,l){
+  const p=g.p;
+  for(const item of l.items){
+    item.wait=Math.max(0,item.wait-STEP);
+    if(item.wait||Math.abs(item.x-p.x)>17||Math.abs(item.y-p.y)>18)continue;
+    switch(item.kind){
+      case 'bomba':if(p.bomb)continue;p.bomb=1;break;
+      case 'dinamita':case 'resortera':
+        if(p.weapon===item.kind&&p.ammo===(item.kind==='dinamita'?3:6))continue;
+        p.weapon=item.kind;p.ammo=item.kind==='dinamita'?3:6;break;
+      case 'vendas':case 'botiquín':if(p.hp===p.max)continue;p.hp=Math.min(p.max,p.hp+(item.kind==='vendas'?4:15));break;
+      case 'comida':if(p.food===10)continue;p.food++;p.max+=2;p.hp+=2;break;
+      case 'chaleco':if(p.vest)continue;p.vest=true;break;
+      case 'escudo':if(p.shield===p.max)continue;p.shield=Math.min(p.max,p.shield+5);break;
+    }
+    item.wait=6;g.sounds.push(({comida:'comida',vendas:'vendas','botiquín':'botequin',chaleco:'tesoro2'})[item.kind]??'objeto');tell(g,'Recogido · '+item.kind);
+  }
+  for(const s of l.safes){
+    if(s.status!=='open'||Math.abs(p.x-s.x)>19||Math.abs(p.y-s.y)>19)continue;
+    s.status='empty';g.taken++;g.score+=s.value;g.sounds.push(s.sound);tell(g,'Botín +$'+s.value);
+  }
+}
+function weapons(g,l,k){
+  const p=g.p;
+  if(k.attack&&p.crouch){
+    const s=l.safes.find(s=>s.status==='closed'&&Math.abs(s.x-p.x)<37&&Math.abs(s.y-p.y)<5);
+    if(!p.bomb)tell(g,'Recoge una bomba');
+    else if(!s)tell(g,'Acércate a una caja cerrada');
+    else {p.bomb=0;s.status='armed';l.shots.push({type:'bomba',x:s.x,y:s.y-12,t:1.8,safe:s});}
+  }else if(k.attack&&!p.climb){p.kick=0.18;}
+  if(k.fire&&p.ammo&&p.cool<=0){
+    const rock=p.weapon==='resortera';p.ammo--;p.cool=rock?0.25:0.6;
+    l.shots.push({type:p.weapon,x:p.x,y:p.y-17,vx:p.dir*(rock?6:2.6),vy:-3,t:rock?1.4:1.1});
+    if(rock)g.sounds.push('resoltera');
+  }
+}
+function simulateRoom(g,l,active){
+  const p=g.p;
+  function knockDown(e){if(e.down>0)return;e.down=6;if(active)g.sounds.push('guardDown');}
+  for(const e of l.guards){
+    if(e.down>0){e.down-=STEP;if(e.down<=0&&active)g.sounds.push('guardBack');continue;}
+    e.x+=0.58*e.dir;if(e.x<=e.min||e.x>=e.max)e.dir*=-1;
+    if(!active)continue;
+    const ahead=(e.x-p.x)*p.dir;
+    if(p.kick>0&&ahead>=0&&ahead<35&&Math.abs(p.y-e.y)<24)knockDown(e);
+    else if(Math.abs(e.x-p.x)<13&&Math.abs(e.y-p.y)<26)hit(g,5);
+  }
+  for(const a of l.shots){
+    a.t-=STEP;
+    if(a.type==='flash')continue;
+    if(a.vx)a.x+=a.vx;
+    if(a.type==='resortera'){
+      for(const e of l.guards)if(e.down<=0&&Math.abs(e.x-a.x)<11&&Math.abs(e.y-15-a.y)<17){knockDown(e);a.t=0;}
+      continue;
+    }
+    if(a.type==='dinamita'){a.vy+=0.16;const prev=a.y;a.y+=a.vy;
+      for(const s of [...l.platforms,{x:0,y:ground,w:l.width}])if(prev<=s.y&&a.y>=s.y&&a.x>=s.x&&a.x<=s.x+s.w){a.y=s.y;a.vy=0;a.vx=0;break;}}
+    if(a.t>0)continue;
+    if(active)g.sounds.push(a.type);
+    const radius=a.type==='bomba'?63:43;
+    if(active&&Math.hypot(p.x-a.x,p.y-14-a.y)<radius)hit(g,a.type==='bomba'?20:10);
+    for(const e of l.guards)if(Math.hypot(e.x-a.x,e.y-14-a.y)<radius)knockDown(e);
+    if(a.safe){a.safe.status='open';const tier=Math.floor(Math.random()*rewards.length);a.safe.sound=['tesoro2','objeto','objeto','tesoro1','tesoro1'][tier];const [lo,hi]=rewards[tier];a.safe.value=lo+Math.floor(Math.random()*(hi-lo+1));}
+    l.shots.push({type:'flash',x:a.x,y:a.y,radius,t:0.24});
+  }
+  l.shots=l.shots.filter(a=>a.t>0);
+}
+function tick(g,k={}){
+  if(g.phase!=='play')return;
+  const p=g.p,l=g.levels[g.scene];g.time+=STEP;g.noticeTime-=STEP;
+  for(const key of ['kick','immune','cool'])p[key]=Math.max(0,p[key]-STEP);
+  const d=nearDoor(l,p);if(k.enter&&d){travel(g,d);return;}
+  move(g,l,k);collect(g,l);weapons(g,l,k);
+  for(const room of Object.values(g.levels))simulateRoom(g,room,room===l);
+  if(g.phase==='play'&&g.scene==='street'&&p.x<=75&&g.taken===g.total)g.phase='won';
+}
+
+const colors={bomba:'#f0b65e',dinamita:'#ef7668',resortera:'#aa9978',escudo:'#80d5df',vendas:'#faf0dd','botiquín':'#f4ad9e',chaleco:'#91ad91',comida:'#efb373'};
+const icons={bomba:'B',dinamita:'D',resortera:'Y',escudo:'S',vendas:'+',botiquín:'✚',chaleco:'V',comida:'C'};
+function paint(canvas,g){
+  const ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(devicePixelRatio||1,2);
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
+  const scale=Math.min(h/344,w/320), view=w/scale, cam=Math.max(0,Math.min(g.levels[g.scene].width-view,g.p.x-view*.4));
+  ctx.setTransform(dpr*scale,0,0,dpr*scale,0,(h-344*scale)*dpr/2);
+  const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h);};
+  const label=(x,y,msg,c='#fff1d0',size=8,align='center')=>{ctx.fillStyle=c;ctx.font='bold '+size+'px monospace';ctx.textAlign=align;ctx.fillText(msg,x,y);};
+  const l=g.levels[g.scene],p=g.p;
+  const bg=ctx.createLinearGradient(0,10,0,292);bg.addColorStop(0,'#171c36');bg.addColorStop(.56,'#6f5366');bg.addColorStop(1,'#c18170');
+  rect(0,-1000,view,2400,bg);ctx.save();ctx.translate(-Math.round(cam),0);
+  if(l.id==='street'){
+    rect(140+cam*.65,67,27,27,'#e6c28b');
+    for(let i=0;i<95;i++){const x=i*23+cam*.62,y=42+(i*43)%78;rect(x,y,1,1,'#dabdb1');}
+    for(let i=-2;i<65;i++){
+      const x=i*44+cam*.53,y=110+Math.abs(i*39)%67;
+      rect(x,y,39,ground-y,'#373346');rect(x+5,y-5,30,5,'#373346');
+      for(let row=y+9;row<230;row+=13)for(let col=4;col<34;col+=9)if((col+row+i)%4===0)rect(x+col,row,3,5,'#a78371');
+    }
+    for(const b of buildings){
+      const x=b.street-64,top=105-(buildings.indexOf(b)%2)*20,c=b.color;
+      rect(x,top,256,ground-top,'#262a37');rect(x-5,top-5,266,7,c);
+      for(let yy=top+8;yy<ground;yy+=13)rect(x,yy,256,1,'#343341');
+      for(let i=0;i<8;i++){
+        const xx=x+9+i*31;rect(xx,top+17,21,36,'#131e2c');rect(xx+2,top+19,17,31,i%3?'#86726c':'#e2bd80');rect(xx+10,top+18,2,34,'#2c3340');rect(xx,top+34,21,2,'#2c3340');
+      }
+      rect(x+8,top+70,158,26,c);label(x+87,top+88,b.sign,'#1d2530',15);
+      rect(x+87,248,89,35,'#171e2b');for(let j=0;j<6;j++)rect(x+90,249+j*6,83,2,'#454552');
+    }
+    rect(18,264,66,24,'#79a9a3');rect(23,252,43,16,'#79a9a3');rect(29,255,17,10,'#233742');rect(50,255,12,10,'#233742');rect(18,275,66,3,'#deb880');rect(25,282,12,10,'#1a202a');rect(63,282,12,10,'#1a202a');
+    label(50,243,'← FUGA','#ffe3a5');
+  }else{
+    rect(0,-500,l.width,800,'#252a35');
+    for(let x=0;x<l.width;x+=52){
+      rect(x,67,2,225,'#333947');rect(x+6,88,40,61,'#19212e');
+      for(let i=0;i<5;i++)rect(x+8,92+i*10,36,3,'#36404b');
+    }
+    rect(0,63,l.width,4,l.color);label(38,124,l.sign,l.color,17,'left');
+    for(const s of l.platforms){rect(s.x,s.y,s.w,7,l.color);rect(s.x,s.y+7,s.w,6,'#35434a');for(let x=s.x+4;x<s.x+s.w-3;x+=24)rect(x,s.y+2,2,2,'#35313c');}
+    for(const a of l.ladders){rect(a.x-8,a.top,3,a.bottom-a.top,'#e2b673');rect(a.x+6,a.top,3,a.bottom-a.top,'#e2b673');for(let y=a.top+3;y<a.bottom;y+=8)rect(a.x-5,y,11,2,'#d29e66');}
+  }
+  rect(0,ground,l.width,6,'#d5b590');rect(0,ground+6,l.width,50,'#25303a');
+  for(let x=0;x<l.width;x+=38)rect(x,ground+14,23,2,'#51525a');
+  for(const d of l.doors){
+    rect(d.x-15,247,30,45,'#111a26');rect(d.x-12,250,24,42,'#475663');rect(d.x-8,254,15,14,'#202c38');rect(d.x+6,274,3,2,'#ecc383');
+    label(d.x,242,l.id==='street'?(d.peer==='side'?'LATERAL':'ENTRADA'):'SALIDA','#f7ddb0',6);
+  }
+  for(const i of l.items)if(!i.wait){rect(i.x-7,i.y-15,14,14,'#18232a');rect(i.x-6,i.y-14,12,12,colors[i.kind]);label(i.x,i.y-4,icons[i.kind],'#222936',10);}
+  for(const s of l.safes){
+    rect(s.x-16,s.y-29,32,29,'#171f29');rect(s.x-14,s.y-27,28,24,'#9ba8a3');rect(s.x-12,s.y-25,24,20,s.status==='closed'||s.status==='armed'?'#596875':'#252936');
+    if(s.status==='open'){rect(s.x-6,s.y-16,12,6,'#edbb61');rect(s.x-4,s.y-20,8,4,'#ffdb81');}
+    if(s.status==='closed'||s.status==='armed'){rect(s.x-4,s.y-18,8,8,'#d4c4a0');rect(s.x-1,s.y-21,2,13,'#252a36');}
+  }
+  function figure(x,y,dir,guard,crouch){
+    const height=crouch?19:31,top=y-height;
+    rect(x-6,top+2,12,10,guard?'#be9680':'#d7a488');rect(x-7,top,14,4,guard?'#6996a9':'#24232c');
+    rect(x-6,top+5,12,3,'#252736');rect(x+dir*4-1,top+5,2,2,'#f9e1c0');
+    rect(x-7,top+11,14,height-14,guard?'#59798e':'#cb6d52');rect(x-6,y-5,5,5,'#171e2a');rect(x+2,y-5,5,5,'#171e2a');
+  }
+  for(const e of l.guards)if(e.down<=0)figure(e.x,e.y,e.dir,true,false);
+  if(p.immune<=0||Math.floor(g.time*12)%2)figure(p.x,p.y,p.dir,false,p.crouch);
+  if(p.kick>0)rect(p.dir>0?p.x+6:p.x-27,p.y-12,21,6,'#d99b71');
+  for(const a of l.shots){
+    if(a.type==='flash'){ctx.beginPath();ctx.arc(a.x,a.y,a.radius,0,Math.PI*2);ctx.fillStyle='rgba(255,184,90,.55)';ctx.fill();continue;}
+    rect(a.x-3,a.y-3,6,6,a.type==='bomba'?'#f7ce73':'#f39378');
+    if(a.type==='bomba')label(a.x,a.y-26,a.t.toFixed(1),'#ffe5a5',9);
+  }
+  const d=nearDoor(l,p),s=l.safes.find(b=>b.status==='closed'&&Math.abs(b.x-p.x)<37&&Math.abs(b.y-p.y)<5);
+  if(d||s){const msg=d?'↑ '+(l.id==='street'?'ENTRAR':'SALIR'):'↓ + X   BOMBA';rect(p.x-36,p.y-52,72,13,'#161c28');label(p.x,p.y-43,msg);}
+  ctx.restore();
+}
+
+// Resources from the original prototype. Start music only after the player's first input.
+const tracks={
+  intro:'8 - Ending Theme',street:'1 - Good Enough Main Theme',pawn:'2 - Good Enough Reprise Version',
+  depot:'3 - Basement Theme',bank:'4 - Cavern Theme',won:'5 - Area Clear Theme',dead:'9 - Game Over'
+};
+const special={guardDown:'sound-effect-5',guardBack:'sound-effect-10',deathScreen:'SFX 3'};
+function createAudio(){
+  const portable=document.body.dataset.portable==='true';
+  const base=portable?'./public/audio/':'./audio/';
+  const effects=new Map();
+  let music=null,current='',warnAt=0;
+  function play(a){a.play().catch(error=>{if(error.name!=='AbortError')console.warn('Audio:',a.src,error.message);});}
+  function sound(key){
+    if(!effects.has(key))effects.set(key,new Audio(base+(special[key]??key+'-sonido')+'.mp3'));
+    const a=effects.get(key);a.volume=.45;a.currentTime=0;play(a);
+  }
+  function track(key){
+    if(current===key){if(music.paused&&!music.ended)play(music);return;}
+    if(music){music.onended=null;music.pause();}
+    current=key;music=new Audio(base+tracks[key]+'.mp3');music.volume=.28;
+    music.loop=!['intro','won','dead'].includes(key);
+    if(key==='dead')music.onended=()=>sound('deathScreen');
+    play(music);
+  }
+  function pause(){music?.pause();for(const a of effects.values())a.pause();}
+  function update(g){
+    const intro=current==='intro'&&g.time<1.65&&!music.ended&&g.scene==='street';
+    if(!intro&&current!==g.scene)track(g.scene);
+    if(g.p.hp/g.p.max>.4){warnAt=0;return;}
+    if(g.time>=warnAt&&g.p.hp>0){sound('poco-vida');warnAt=g.time+2;}
+  }
+  function begin(){warnAt=0;track('intro');}
+  function resume(){if(music)play(music);}
+  return {sound,track,pause,update,begin,resume};
+}
+
+const el=id=>document.getElementById(id), canvas=document.querySelector('canvas');
+let g=createGame(),screen='intro',last=0,acc=0;
+const held=new Set(),pressed=new Set(),audio=createAudio();
+function menu(mode){
+  screen=mode;held.clear();pressed.clear();acc=0;el('overlay').hidden=mode==='play';
+  if(mode==='play')return;
+  if(mode==='pause')audio.pause();else audio.track(mode);
+  const options={pause:['Pausa','La partida está en pausa.','Continuar'],dead:['Sin vida','Botín recogido: $'+g.score+'.','Volver a intentar'],won:['¡Escapaste!','Recuperaste las '+g.taken+' cajas y escapaste con $'+g.score+'.','Nuevo golpe']};
+  const parts=options[mode];if(parts){el('title').textContent=parts[0];el('desc').textContent=parts[1];el('start').textContent=parts[2];}
+  el('start').focus();
+}
+function start(){if(screen==='pause')audio.resume();else audio.begin();if(screen==='won'||screen==='dead')g=createGame();menu('play');el('start').blur();}
+el('start').onclick=start;el('pause').onclick=()=>menu('pause');
+el('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{g.notice='Usa F11 para pantalla completa';g.noticeTime=3;}};
+const codes=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyX','KeyZ','KeyP','Escape','Enter']);
+window.addEventListener('keydown',e=>{
+  if(!codes.has(e.code))return;
+  if(e.target instanceof HTMLButtonElement&&['Enter','Space'].includes(e.code))return;
+  e.preventDefault();if(e.repeat)return;
+  if(screen!=='play'){if(e.code==='Enter'||(screen==='pause'&&['KeyP','Escape'].includes(e.code)))start();return;}
+  if(['KeyP','Escape'].includes(e.code)){menu('pause');return;}
+  held.add(e.code);pressed.add(e.code);
+});
+window.addEventListener('keyup',e=>held.delete(e.code));
+window.addEventListener('blur',()=>{if(screen==='play')menu('pause');});
+function frame(now){
+  acc+=Math.min(.1,(now-last)/1000);last=now;
+  if(screen==='play'){
+    while(acc>=STEP&&g.phase==='play'){
+      tick(g,{left:held.has('ArrowLeft'),right:held.has('ArrowRight'),up:held.has('ArrowUp'),down:held.has('ArrowDown'),enter:pressed.has('ArrowUp'),jump:pressed.has('Space'),attack:pressed.has('KeyX'),fire:pressed.has('KeyZ')});
+      pressed.clear();acc-=STEP;
+    }
+    for(const name of g.sounds)audio.sound(name);g.sounds.length=0;
+    if(g.phase!=='play')menu(g.phase);else audio.update(g);
+  }else acc=0;
+  paint(canvas,g);
+  const p=g.p;el('loc').textContent=g.levels[g.scene].name;el('money').textContent='$'+g.score;el('boxes').textContent=g.taken+' / '+g.total;
+  el('stats').textContent='Vida '+p.hp+'/'+p.max+' · Escudo '+p.shield+(p.vest?' · Chaleco':'')+' · Bombas '+p.bomb+(p.weapon?' · '+p.weapon+' ×'+p.ammo:'');
+  el('msg').textContent=g.taken===g.total?'← Vuelve a la camioneta':g.noticeTime>0?g.notice:'Roba las cajas de los tres edificios';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
